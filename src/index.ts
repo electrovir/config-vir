@@ -6,3 +6,4 @@ export * from './config/read-config.js';
 export * from './errors/failed-to-load-config.error.js';
 export * from './errors/failed-to-parse-config.error.js';
 export * from './errors/multiple-config-files.error.js';
+export * from './util/node-built-ins.js';

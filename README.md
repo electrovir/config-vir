@@ -8,7 +8,7 @@ Load and validate configuration files from local paths or URLs in Node.js or a b
 -   JavaScript: Executed as an ES module. Because this executes real code, **only use trusted config files.**
 -   TypeScript: Executed through `tsx` in Node.js and ignored in browsers. Because this executes real code, **only use trusted config files.**
 
-Local filesystem paths work in Node.js, and URLs are fetched with `fetch`, including in browsers.
+Local filesystem paths work in Node.js, and URLs are fetched with `fetch`, including in browsers. JavaScript and TypeScript configs must be local files in Node.js.
 
 Reference docs: https://electrovir.github.io/config-vir
 

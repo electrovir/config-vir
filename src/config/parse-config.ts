@@ -1,161 +1,109 @@
+import {assertWrap} from '@augment-vir/assert';
 import {
     isRuntimeEnv,
     parseWithJson5,
     RuntimeEnv,
     type MaybePromise,
     type PartialWithUndefined,
+    type RequireExactlyOne,
     type UnknownObject,
 } from '@augment-vir/common';
 import {parse as parseToml} from 'smol-toml';
+import {type ScopedImport} from 'tsx/esm/api';
 import {parse as parseYaml} from 'yaml';
 import {FailedToParseConfigError} from '../errors/failed-to-parse-config.error.js';
+import {importNodeBuiltIns} from '../util/node-built-ins.js';
 import {ConfigFileType, deduceFileType, type ConfigParseOptions} from './file-type.js';
 import {determineReadSource, loadRawConfigContents} from './read-config.js';
 
 const cachedNodeConfigModuleHashes = new WeakMap<object, string>();
 
-type ConfigModule = UnknownObject &
-    PartialWithUndefined<{
-        default: UnknownObject;
-    }>;
-
-type ConfigModuleLoadParams = Readonly<
-    {
-        configPath: string;
-    } & PartialWithUndefined<{
-        fetchOverride: typeof globalThis.fetch;
-    }>
->;
-
-const configModuleImporters: Readonly<
-    Partial<Record<ConfigFileType, (moduleImportPath: string) => Promise<ConfigModule>>>
-> = {
-    [ConfigFileType.Js]: importJavascriptConfigModule,
-    [ConfigFileType.Ts]: importTypescriptConfigModule,
-};
-
 /**
- * Parse config contents using the forced or deduced file type.
+ * A JS or TS config file's imported module.
  *
  * @category Internal
  */
+export type ConfigModule = UnknownObject &
+    PartialWithUndefined<{
+        default: unknown;
+    }>;
+
+/**
+ * Params for {@link parseConfigContents}.
+ *
+ * @category Internal
+ */
+export type ParseConfigParams = {
+    /** Where to read the config file from. */
+    configPath: string | URL;
+} & PartialWithUndefined<{
+    /**
+     * By default, this is inferred from the config path. By setting this, you force the file to be
+     * parsed with the given file type.
+     */
+    fileType: ConfigFileType;
+    parseOptions: PartialWithUndefined<ConfigParseOptions>;
+    /** Optional fetch override when loading a config via URL. */
+    fetchOverride: typeof globalThis.fetch;
+}>;
+
+/**
+ * Same as `loadConfig` but without validating the parsed contents against a shape.
+ *
+ * @category Internal
+ * @throws FailedToLoadConfigError if the file's raw contents failed to load.
+ * @throws FailedToParseConfigError if a JSON, YAML, or TOML file failed to parse.
+ */
 export async function parseConfigContents({
     configPath,
-    forcedFileType,
+    fileType,
     parseOptions,
     fetchOverride,
-}: Readonly<
-    {
-        configPath: string;
-    } & PartialWithUndefined<{
-        /** Optional fetch override when loading a config via URL. */
-        fetchOverride: typeof globalThis.fetch;
-        parseOptions: PartialWithUndefined<ConfigParseOptions>;
-        forcedFileType: ConfigFileType;
-    }>
->): Promise<UnknownObject> {
-    const fileType = forcedFileType || deduceFileType(configPath);
+}: Readonly<ParseConfigParams>) {
+    const loadPath = String(configPath);
+    const resolvedFileType = fileType || deduceFileType(loadPath);
 
-    if (!fileType) {
-        throw new Error(`Unable to determine config file type from path: '${configPath}'.`);
+    if (!resolvedFileType) {
+        throw new Error(`Unable to determine config file type from path: '${loadPath}'.`);
     }
 
-    const rawContentParser = rawFileContentParsers[fileType];
+    const configFileParser = configFileParsers[resolvedFileType];
 
-    if (rawContentParser) {
-        const rawContents: string = await loadRawConfigContents(configPath, {
+    if ('importModule' in configFileParser) {
+        return await loadExecutableConfigModule({
+            configPath: loadPath,
             fetchOverride,
+            importModule: configFileParser.importModule,
         });
+    }
 
-        try {
-            return await rawContentParser({
-                rawContents,
-                parseOptions,
-            });
-        } catch (error) {
-            throw new FailedToParseConfigError(configPath, error);
-        }
-    } else {
-        return loadExecutableConfigModule({
-            configPath,
-            fetchOverride,
-            fileType,
+    const rawContents = await loadRawConfigContents(loadPath, {
+        fetchOverride,
+    });
+
+    try {
+        return await configFileParser.parseRawContents({
+            rawContents,
+            parseOptions,
         });
+    } catch (error) {
+        throw new FailedToParseConfigError(loadPath, error);
     }
 }
 
 async function loadExecutableConfigModule({
     configPath,
     fetchOverride,
-    fileType,
+    importModule,
 }: Readonly<
     {
-        fileType: ConfigFileType;
-    } & ConfigModuleLoadParams
+        configPath: string;
+        importModule: (moduleImportPath: string) => Promise<ConfigModule>;
+    } & PartialWithUndefined<{
+        fetchOverride: typeof globalThis.fetch;
+    }>
 >) {
-    const configModuleImporter = configModuleImporters[fileType];
-
-    if (!configModuleImporter) {
-        throw new Error(`No parser for config file type '${fileType}'`);
-    }
-
-    const configModuleImport = await createConfigModuleImport({
-        configPath,
-        fetchOverride,
-    });
-    const nodeConfigModuleCache = await getNodeConfigModuleCache(configPath);
-
-    const cachedConfigModule =
-        nodeConfigModuleCache?.configRequire.cache[nodeConfigModuleCache.resolvedConfigPath];
-
-    if (
-        nodeConfigModuleCache &&
-        (!cachedConfigModule ||
-            cachedNodeConfigModuleHashes.get(cachedConfigModule) !==
-                configModuleImport.contentsHash)
-    ) {
-        delete nodeConfigModuleCache.configRequire.cache[nodeConfigModuleCache.resolvedConfigPath];
-    }
-
-    const module = await configModuleImporter(configModuleImport.moduleImportPath);
-    const loadedConfigModule =
-        nodeConfigModuleCache?.configRequire.cache[nodeConfigModuleCache.resolvedConfigPath];
-
-    if (loadedConfigModule) {
-        cachedNodeConfigModuleHashes.set(loadedConfigModule, configModuleImport.contentsHash);
-    }
-
-    return module.default || module;
-}
-
-async function getNodeConfigModuleCache(configPath: string) {
-    if (isRuntimeEnv(RuntimeEnv.Web)) {
-        return;
-    }
-
-    const configFilePath = await resolveNodeConfigFilePath(configPath);
-
-    if (configFilePath) {
-        /** Prevent bundlers from statically resolving Node-only imports in browser builds. */
-        const nodeModuleSpecifier = [
-            'node:',
-            'module',
-        ].join('');
-        const configRequire = (await import(nodeModuleSpecifier)).createRequire(import.meta.url);
-        const resolvedConfigPath = configRequire.resolve(configFilePath);
-
-        return {
-            configRequire,
-            resolvedConfigPath,
-        };
-    }
-
-    return undefined;
-}
-
-async function createConfigModuleImport({configPath, fetchOverride}: ConfigModuleLoadParams) {
-    const moduleUrl =
-        (await createNodeConfigFileUrl(configPath)) || new URL(configPath, import.meta.url);
+    const nodeConfigFile = await resolveNodeConfigFile(configPath);
     const contents = await loadRawConfigContents(configPath, {
         fetchOverride,
     });
@@ -166,59 +114,60 @@ async function createConfigModuleImport({configPath, fetchOverride}: ConfigModul
     )
         .map((byte) => byte.toString(16).padStart(2, '0'))
         .join('');
+    const moduleUrl = nodeConfigFile?.fileUrl || new URL(configPath, import.meta.url);
 
+    /** The ES module cache is keyed by URL, so a new query makes a changed file load again. */
     moduleUrl.searchParams.set('config-vir-reload', contentsHash);
 
-    return {
-        contentsHash,
-        moduleImportPath: moduleUrl.href,
-        configPath,
-    };
+    const cachedConfigModule =
+        nodeConfigFile?.configRequire.cache[nodeConfigFile.resolvedConfigPath];
+
+    /**
+     * CommonJS configs land in `require.cache`, keyed by file path and blind to the query above, so
+     * a changed one must be evicted to load again.
+     */
+    if (
+        nodeConfigFile &&
+        cachedConfigModule &&
+        cachedNodeConfigModuleHashes.get(cachedConfigModule) !== contentsHash
+    ) {
+        delete nodeConfigFile.configRequire.cache[nodeConfigFile.resolvedConfigPath];
+    }
+
+    const module = await importModule(moduleUrl.href);
+    const loadedConfigModule =
+        nodeConfigFile?.configRequire.cache[nodeConfigFile.resolvedConfigPath];
+
+    if (loadedConfigModule) {
+        cachedNodeConfigModuleHashes.set(loadedConfigModule, contentsHash);
+    }
+
+    return module.default || module;
 }
 
-async function resolveNodeConfigFilePath(configPath: string) {
+/** Locates a config file on disk. Returns `undefined` in browsers, which have no file system. */
+async function resolveNodeConfigFile(configPath: string) {
     if (isRuntimeEnv(RuntimeEnv.Web)) {
-        return;
+        return undefined;
     }
 
-    const configReadSource = determineReadSource(configPath);
-    /** Prevent bundlers from statically resolving Node-only imports in browser builds. */
-    const nodeUrlSpecifier = [
-        'node:',
-        'url',
-    ].join('');
-    const unresolvedConfigFilePath =
-        configReadSource.readFilePath ||
-        (configReadSource.readFileUrl &&
-            (await import(nodeUrlSpecifier)).fileURLToPath(configReadSource.readFileUrl));
+    const readSource = determineReadSource(configPath);
 
-    if (!unresolvedConfigFilePath) {
-        return;
+    if (readSource.fetch) {
+        throw new Error(`Cannot execute remote JS or TS configs in Node.js: '${configPath}'.`);
     }
 
-    /** Prevent bundlers from statically resolving Node-only imports in browser builds. */
-    const nodePathSpecifier = [
-        'node:',
-        'path',
-    ].join('');
+    const {module, path, url} = await importNodeBuiltIns();
+    const configFilePath = path.resolve(
+        readSource.readFilePath || url.fileURLToPath(assertWrap.isDefined(readSource.readFileUrl)),
+    );
+    const configRequire = module.createRequire(import.meta.url);
 
-    return (await import(nodePathSpecifier)).resolve(unresolvedConfigFilePath);
-}
-
-async function createNodeConfigFileUrl(configPath: string) {
-    const configFilePath = await resolveNodeConfigFilePath(configPath);
-
-    if (!configFilePath) {
-        return;
-    }
-
-    /** Prevent bundlers from statically resolving Node-only imports in browser builds. */
-    const nodeUrlSpecifier = [
-        'node:',
-        'url',
-    ].join('');
-
-    return (await import(nodeUrlSpecifier)).pathToFileURL(configFilePath);
+    return {
+        fileUrl: url.pathToFileURL(configFilePath),
+        configRequire,
+        resolvedConfigPath: configRequire.resolve(configFilePath),
+    };
 }
 
 async function importJavascriptConfigModule(moduleImportPath: string): Promise<ConfigModule> {
@@ -226,7 +175,7 @@ async function importJavascriptConfigModule(moduleImportPath: string): Promise<C
 }
 
 const typescriptImporter: {
-    importer: Promise<(specifier: string, parent: string) => Promise<ConfigModule>> | undefined;
+    importer: Promise<ScopedImport> | undefined;
 } = {
     importer: undefined,
 };
@@ -242,7 +191,7 @@ function getTypescriptImporter() {
             'tsx',
             '/esm/api',
         ].join('')
-    ).then(({register}) => {
+    ).then(({register}: typeof import('tsx/esm/api')) => {
         return register({
             namespace: 'config-vir',
         }).import;
@@ -255,42 +204,57 @@ async function importTypescriptConfigModule(moduleImportPath: string): Promise<C
         throw new Error('Cannot execute TS configs in a browser.');
     }
 
-    return await (await getTypescriptImporter())(moduleImportPath, import.meta.url);
+    return await (
+        await getTypescriptImporter()
+    )(moduleImportPath, import.meta.url);
 }
 
 /**
- * Parsers for config formats that can be read as raw text.
+ * How each config file type is loaded: JS and TS configs are executed as modules, and the rest are
+ * parsed from their raw text.
  *
  * @category Internal
  */
-export const rawFileContentParsers = {
-    /** JS configs are imported. */
-    js: undefined,
-    /** TS configs are imported. */
-    ts: undefined,
-    /** Parse JSON contents. */
-    json(this: void, {rawContents}) {
-        return parseWithJson5(rawContents);
+export const configFileParsers = {
+    [ConfigFileType.Js]: {
+        /** JS configs are executed. */
+        importModule: importJavascriptConfigModule,
     },
-    /** Parse TOML contents. */
-    toml(this: void, {rawContents, parseOptions}) {
-        return parseToml(rawContents, parseOptions?.toml);
+    [ConfigFileType.Ts]: {
+        /** TS configs are executed. */
+        importModule: importTypescriptConfigModule,
     },
-    /** Parse YAML contents. */
-    yaml(this: void, {rawContents, parseOptions}) {
-        return parseYaml(rawContents, parseOptions?.yaml);
+    [ConfigFileType.Json]: {
+        /** Parse JSON contents. */
+        parseRawContents(this: void, {rawContents}) {
+            return parseWithJson5(rawContents);
+        },
+    },
+    [ConfigFileType.Toml]: {
+        /** Parse TOML contents. */
+        parseRawContents(this: void, {rawContents, parseOptions}) {
+            return parseToml(rawContents, parseOptions?.toml);
+        },
+    },
+    [ConfigFileType.Yaml]: {
+        /** Parse YAML contents. */
+        parseRawContents(this: void, {rawContents, parseOptions}) {
+            return parseYaml(rawContents, parseOptions?.yaml);
+        },
     },
 } as const satisfies Record<
     ConfigFileType,
-    | ((
-          this: void,
-          params: Readonly<
-              {
-                  rawContents: string;
-              } & PartialWithUndefined<{
-                  parseOptions: PartialWithUndefined<ConfigParseOptions>;
-              }>
-          >,
-      ) => MaybePromise<UnknownObject>)
-    | undefined
+    RequireExactlyOne<{
+        importModule: (moduleImportPath: string) => Promise<ConfigModule>;
+        parseRawContents: (
+            this: void,
+            params: Readonly<
+                {
+                    rawContents: string;
+                } & PartialWithUndefined<{
+                    parseOptions: PartialWithUndefined<ConfigParseOptions>;
+                }>
+            >,
+        ) => MaybePromise<unknown>;
+    }>
 >;

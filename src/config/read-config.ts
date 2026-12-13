@@ -7,6 +7,7 @@ import {
 } from '@augment-vir/common';
 import {parseUrl} from 'url-vir';
 import {FailedToLoadConfigError} from '../errors/failed-to-load-config.error.js';
+import {importNodeBuiltIns} from '../util/node-built-ins.js';
 
 /** Only these protocols are treated as URLs to fetch the config from. */
 const fetchUrlProtocols = [
@@ -91,18 +92,9 @@ export async function loadRawConfigContents(
                 throw new Error('Failed to determine config read source.');
             }
 
-            /**
-             * Prevent bundlers from statically trying to link `node:fs/promises` in browser builds
-             * (which makes no sense and isn't necessary because browser environments cannot take
-             * this path anyway.
-             */
-            const nodeFsPromisesSpecifier = [
-                'node:',
-                'fs/promises',
-            ].join('');
-            const {readFile} = await import(nodeFsPromisesSpecifier);
+            const {fs} = await importNodeBuiltIns();
 
-            return await readFile(readFrom, 'utf8');
+            return await fs.readFile(readFrom, 'utf8');
         }
     } catch (error) {
         throw new FailedToLoadConfigError(configPath, error);

@@ -52,7 +52,7 @@ export enum ConfigFileType {
  *
  * @category Internal
  */
-export const fileTypeExtensions: Record<ConfigFileType, string[]> = {
+export const fileTypeExtensions: Readonly<Record<ConfigFileType, ReadonlyArray<string>>> = {
     [ConfigFileType.Ts]: [
         '.ts',
         '.tsx',

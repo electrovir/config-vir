@@ -2,30 +2,8 @@ import {check} from '@augment-vir/assert';
 import {extractExtension} from '@augment-vir/common';
 import {type Dirent} from 'node:fs';
 import {MultipleConfigFilesError} from '../errors/multiple-config-files.error.js';
+import {importNodeBuiltIns} from '../util/node-built-ins.js';
 import {deduceFileType} from './file-type.js';
-
-/**
- * Imports Node.js built-ins without letting bundlers statically link them into browser builds,
- * which can never take the file system paths that need them.
- */
-async function importNodeBuiltIns() {
-    const fs: typeof import('node:fs/promises') = await import(
-        [
-            'node:',
-            'fs/promises',
-        ].join('')
-    );
-    const path: typeof import('node:path') = await import(
-        [
-            'node:',
-            'path',
-        ].join('')
-    );
-    return {
-        fs,
-        path,
-    };
-}
 
 /**
  * Params for {@link findConfigFile}.

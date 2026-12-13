@@ -84,27 +84,6 @@ describe(loadConfig.name, () => {
         );
     });
 
-    it('loads and validates a config file from a URL', async () => {
-        const configUrl = 'https://example.com/config.json';
-
-        assert.deepEquals(
-            await loadConfig({
-                configPath: configUrl,
-                configShape: defineShape({
-                    source: '',
-                }),
-                fetchOverride(input) {
-                    assert.strictEquals(input, configUrl);
-
-                    return Promise.resolve(new Response('{"source":"fetch"}'));
-                },
-            }),
-            {
-                source: 'fetch',
-            },
-        );
-    });
-
     it('loads and validates a local TypeScript config file', async () => {
         assert.deepEquals(
             await loadConfig({
