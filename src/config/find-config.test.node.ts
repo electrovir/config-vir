@@ -58,6 +58,39 @@ describe(findConfigFile.name, () => {
             );
         });
     });
+    it('ignores a directory named like a config file', async () => {
+        await withTempFiles(
+            [
+                'settings.json/nested.json',
+            ],
+            async (rootDirectory) => {
+                assert.isUndefined(
+                    await findConfigFile({
+                        directory: rootDirectory,
+                        baseName: 'settings',
+                    }),
+                );
+            },
+        );
+    });
+    it('rethrows read errors other than a missing directory', async () => {
+        await withTempFiles(
+            [
+                'file.json',
+            ],
+            async (rootDirectory) => {
+                await assert.throws(
+                    findConfigFile({
+                        directory: join(rootDirectory, 'file.json'),
+                        baseName: 'settings',
+                    }),
+                    {
+                        matchMessage: 'ENOTDIR',
+                    },
+                );
+            },
+        );
+    });
     it('rejects two matching extensions', async () => {
         await withTempFiles(
             [
@@ -99,6 +132,26 @@ describe(findConfigFilesUpward.name, () => {
                         join(rootDirectory, 'home', 'repo', 'packages', 'settings.json'),
                         join(rootDirectory, 'home', 'repo', 'settings.toml'),
                         join(rootDirectory, 'home', 'settings.yml'),
+                    ],
+                );
+            },
+        );
+    });
+    it('searches only the start directory when it is the stop directory', async () => {
+        await withTempFiles(
+            [
+                'settings.json',
+                'repo/settings.json',
+            ],
+            async (rootDirectory) => {
+                assert.deepEquals(
+                    await findConfigFilesUpward({
+                        startDirectory: join(rootDirectory, 'repo'),
+                        stopDirectory: join(rootDirectory, 'repo'),
+                        baseName: 'settings',
+                    }),
+                    [
+                        join(rootDirectory, 'repo', 'settings.json'),
                     ],
                 );
             },

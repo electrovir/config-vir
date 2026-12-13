@@ -8,6 +8,10 @@ import {ShapeMismatchError, defineShape} from 'object-shape-tester';
 import {testConfigPaths} from './file-paths.mock.js';
 import {loadConfig} from './load-config.js';
 
+const sourceShape = defineShape({
+    source: '',
+});
+
 type UpdatedConfigTestParams = {
     fileExtension: string;
     createContents: (source: string) => string;
@@ -40,9 +44,7 @@ async function testUpdatedConfig({
         assert.deepEquals(
             await loadConfig({
                 configPath,
-                configShape: defineShape({
-                    source: '',
-                }),
+                configShape: sourceShape,
             }),
             {
                 source: 'first',
@@ -53,9 +55,7 @@ async function testUpdatedConfig({
         assert.deepEquals(
             await loadConfig({
                 configPath,
-                configShape: defineShape({
-                    source: '',
-                }),
+                configShape: sourceShape,
             }),
             {
                 source: 'second',
@@ -74,12 +74,34 @@ describe(loadConfig.name, () => {
         assert.deepEquals(
             await loadConfig({
                 configPath: testConfigPaths.json,
-                configShape: defineShape({
-                    source: '',
-                }),
+                configShape: sourceShape,
             }),
             {
                 source: 'filesystem-json',
+            },
+        );
+    });
+
+    it('loads and validates a local YAML config file', async () => {
+        assert.deepEquals(
+            await loadConfig({
+                configPath: testConfigPaths.yaml,
+                configShape: sourceShape,
+            }),
+            {
+                source: 'filesystem-yaml',
+            },
+        );
+    });
+
+    it('loads and validates a local TOML config file', async () => {
+        assert.deepEquals(
+            await loadConfig({
+                configPath: testConfigPaths.toml,
+                configShape: sourceShape,
+            }),
+            {
+                source: 'filesystem-toml',
             },
         );
     });

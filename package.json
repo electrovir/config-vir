@@ -1,6 +1,6 @@
 {
     "name": "config-vir",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "description": "Load a validated config file in many formats, including TypeScript.",
     "keywords": [
         "config",
