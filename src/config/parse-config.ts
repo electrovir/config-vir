@@ -225,18 +225,37 @@ async function importJavascriptConfigModule(moduleImportPath: string): Promise<C
     return await import(moduleImportPath);
 }
 
+const typescriptImporter: {
+    importer: Promise<(specifier: string, parent: string) => Promise<ConfigModule>> | undefined;
+} = {
+    importer: undefined,
+};
+
+/**
+ * Don't use tsx's `tsImport` here: each call registers new `require` and loader hooks and never
+ * removes them, so every later `require.resolve` in the process runs through one more layer per
+ * config loaded until the stack overflows. One namespaced registration is shared instead.
+ */
+function getTypescriptImporter() {
+    typescriptImporter.importer ??= import(
+        [
+            'tsx',
+            '/esm/api',
+        ].join('')
+    ).then(({register}) => {
+        return register({
+            namespace: 'config-vir',
+        }).import;
+    });
+    return typescriptImporter.importer;
+}
+
 async function importTypescriptConfigModule(moduleImportPath: string): Promise<ConfigModule> {
     if (isRuntimeEnv(RuntimeEnv.Web)) {
         throw new Error('Cannot execute TS configs in a browser.');
     }
 
-    const tsxApiSpecifier = [
-        'tsx',
-        '/esm/api',
-    ].join('');
-    const {tsImport} = await import(tsxApiSpecifier);
-
-    return tsImport(moduleImportPath, import.meta.url);
+    return await (await getTypescriptImporter())(moduleImportPath, import.meta.url);
 }
 
 /**

@@ -1,7 +1,7 @@
 import {assert} from '@augment-vir/assert';
 import {describe, it} from '@augment-vir/test';
 import {mkdtemp, rm, writeFile} from 'node:fs/promises';
-import {createRequire} from 'node:module';
+import Module, {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
 import {ShapeMismatchError, defineShape} from 'object-shape-tester';
@@ -136,6 +136,24 @@ describe(loadConfig.name, () => {
             createContents: createTypescriptConfigContents,
             isModule: true,
         });
+    });
+
+    it('adds no require hook per TypeScript config loaded', async () => {
+        const configShape = defineShape({
+            enabled: false,
+            source: '',
+        });
+        await loadConfig({
+            configPath: testConfigPaths.ts,
+            configShape,
+        });
+        const resolveFilename = Reflect.get(Module, '_resolveFilename');
+        await loadConfig({
+            configPath: testConfigPaths.ts,
+            configShape,
+        });
+
+        assert.strictEquals(Reflect.get(Module, '_resolveFilename'), resolveFilename);
     });
 
     it('reloads a changed relative local TypeScript config file', async () => {
