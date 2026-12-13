@@ -24,7 +24,7 @@ jobs:
               run: |
                   npm ci
                   npm run docs
-            - uses: JamesIves/github-pages-deploy-action@v4.6.3
+            - uses: JamesIves/github-pages-deploy-action@94f3c658273cf92fb48ef99e5fbc02bd2dc642b2 # v4.6.3
               with:
                   branch: 'gh-pages'
                   folder: 'dist-docs'
