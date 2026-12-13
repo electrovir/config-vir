@@ -1,12 +1,12 @@
 import {combineErrorMessages} from '@augment-vir/common';
 
 /**
- * An error thrown when a config file failed to parse in any format.
+ * An error thrown when a JSON, YAML, or TOML config file's contents failed to parse.
  *
  * @category Error
  */
 export class FailedToParseConfigError extends Error {
-    public override readonly name = 'FailedToParseErrorConfig';
+    public override readonly name = 'FailedToParseConfigError';
 
     constructor(
         public readonly configPath: string,

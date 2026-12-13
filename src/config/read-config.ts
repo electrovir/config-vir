@@ -83,7 +83,7 @@ export async function loadRawConfigContents(
                 throw new Error(`Failed to fetch config, HTTP ${response.status}.`);
             }
 
-            return response.text();
+            return await response.text();
         } else {
             const readFrom = readSource.readFileUrl || readSource.readFilePath;
 
@@ -102,7 +102,7 @@ export async function loadRawConfigContents(
             ].join('');
             const {readFile} = await import(nodeFsPromisesSpecifier);
 
-            return readFile(readFrom, 'utf8');
+            return await readFile(readFrom, 'utf8');
         }
     } catch (error) {
         throw new FailedToLoadConfigError(configPath, error);

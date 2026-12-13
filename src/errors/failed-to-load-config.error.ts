@@ -1,7 +1,7 @@
 import {combineErrorMessages} from '@augment-vir/common';
 
 /**
- * An error thrown when a config file failed to parse in any format.
+ * An error thrown when a config file's raw contents could not be read or fetched.
  *
  * @category Error
  */
