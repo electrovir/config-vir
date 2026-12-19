@@ -21,6 +21,18 @@ describe('file type parsers', () => {
         );
     });
 
+    it('includes bigint in the TOML result type when requested', () => {
+        const parsed = configFileParsers[ConfigFileType.Toml].parseRawContents({
+            rawContents: 'count = 1',
+            parseOptions: {
+                toml: {
+                    integersAsBigInt: true,
+                },
+            },
+        });
+        assert.strictEquals(parsed.count, 1n);
+    });
+
     it('parses TOML contents', () => {
         assert.deepEquals(
             configFileParsers[ConfigFileType.Toml].parseRawContents({
@@ -38,15 +50,14 @@ describe('file type parsers', () => {
 
 describe(parseConfigContents.name, () => {
     it('parses JSON5 contents', async () => {
-        assert.deepEquals(
-            await parseConfigContents({
-                configPath: 'https://example.com/config.json5',
-                fetchOverride: createFetchOverride("{source: 'json5', // comment\n}"),
-            }),
-            {
-                source: 'json5',
-            },
-        );
+        const parsed = await parseConfigContents({
+            configPath: 'https://example.com/config.json5',
+            fetchOverride: createFetchOverride("{source: 'json5', // comment\n}"),
+        });
+        assert.tsType(parsed).equals<unknown>();
+        assert.deepEquals(parsed, {
+            source: 'json5',
+        });
     });
 
     it('parses with a forced file type', async () => {

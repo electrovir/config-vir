@@ -7,21 +7,22 @@ describe(loadConfig.name, () => {
     it('loads and validates a config file from a URL', async () => {
         const configUrl = 'https://example.com/config.json';
 
-        assert.deepEquals(
-            await loadConfig({
-                configPath: configUrl,
-                configShape: defineShape({
-                    source: '',
-                }),
-                fetchOverride(input) {
-                    assert.strictEquals(input, configUrl);
-
-                    return Promise.resolve(new Response('{"source":"fetch"}'));
-                },
+        const config = await loadConfig({
+            configPath: configUrl,
+            configShape: defineShape({
+                source: '',
             }),
-            {
-                source: 'fetch',
+            fetchOverride(input) {
+                assert.strictEquals(input, configUrl);
+
+                return Promise.resolve(new Response('{"source":"fetch"}'));
             },
-        );
+        });
+        assert.tsType(config).equals<{
+            source: string;
+        }>();
+        assert.deepEquals(config, {
+            source: 'fetch',
+        });
     });
 });

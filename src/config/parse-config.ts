@@ -8,13 +8,15 @@ import {
     type RequireExactlyOne,
     type UnknownObject,
 } from '@augment-vir/common';
-import {parse as parseToml} from 'smol-toml';
+import {parse as parseTomlContents, type TomlTable} from 'smol-toml';
 import {type ScopedImport} from 'tsx/esm/api';
 import {parse as parseYaml} from 'yaml';
 import {FailedToParseConfigError} from '../errors/failed-to-parse-config.error.js';
 import {importNodeBuiltIns} from '../util/node-built-ins.js';
 import {ConfigFileType, deduceFileType, type ConfigParseOptions} from './file-type.js';
 import {determineReadSource, loadRawConfigContents} from './read-config.js';
+
+const parseToml: (...args: Parameters<typeof parseTomlContents>) => TomlTable = parseTomlContents;
 
 const cachedNodeConfigModuleHashes = new WeakMap<object, string>();
 
@@ -226,7 +228,7 @@ export const configFileParsers = {
     },
     [ConfigFileType.Json]: {
         /** Parse JSON contents. */
-        parseRawContents(this: void, {rawContents}) {
+        parseRawContents(this: void, {rawContents}): unknown {
             return parseWithJson5(rawContents);
         },
     },
@@ -238,7 +240,7 @@ export const configFileParsers = {
     },
     [ConfigFileType.Yaml]: {
         /** Parse YAML contents. */
-        parseRawContents(this: void, {rawContents, parseOptions}) {
+        parseRawContents(this: void, {rawContents, parseOptions}): unknown {
             return parseYaml(rawContents, parseOptions?.yaml);
         },
     },
