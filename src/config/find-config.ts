@@ -1,6 +1,5 @@
 import {check} from '@augment-vir/assert';
-import {extractExtension} from '@augment-vir/common';
-import {type Dirent} from 'node:fs';
+import {awaitedFilter, extractExtension} from '@augment-vir/common';
 import {MultipleConfigFilesError} from '../errors/multiple-config-files.error.js';
 import {importNodeBuiltIns} from '../util/node-built-ins.js';
 import {deduceFileType} from './file-type.js';
@@ -29,36 +28,35 @@ export type FindConfigFileParams = {
  * @throws MultipleConfigFilesError when more than one extension matches, such as both
  *   `settings.json` and `settings.yaml`.
  */
-export async function findConfigFile({
-    directory,
-    baseName,
-}: Readonly<FindConfigFileParams>): Promise<string | undefined> {
+export async function findConfigFile({directory, baseName}: Readonly<FindConfigFileParams>) {
     const {fs, path} = await importNodeBuiltIns();
     const basePath = path.join(directory, baseName);
     const searchDirectory = path.dirname(basePath);
     const fileBaseName = path.basename(basePath);
 
-    const entries: Dirent[] = await fs
-        .readdir(searchDirectory, {
-            withFileTypes: true,
-        })
-        .catch((error: unknown) => {
+    const entries = await fs.readdir(searchDirectory).catch((error: unknown) => {
+        if (check.hasKey(error, 'code') && error.code === 'ENOENT') {
+            return [];
+        }
+        throw error;
+    });
+
+    const candidates = entries
+        .filter(
+            (name) => extractExtension(name).basename === fileBaseName && !!deduceFileType(name),
+        )
+        .map((name) => path.join(searchDirectory, name))
+        .toSorted();
+    const configPaths = await awaitedFilter(candidates, async (candidate) => {
+        try {
+            return (await fs.stat(candidate)).isFile();
+        } catch (error) {
             if (check.hasKey(error, 'code') && error.code === 'ENOENT') {
-                return [];
+                return false;
             }
             throw error;
-        });
-
-    const configPaths = entries
-        .filter((entry) => {
-            return (
-                (entry.isFile() || entry.isSymbolicLink()) &&
-                extractExtension(entry.name).basename === fileBaseName &&
-                !!deduceFileType(entry.name)
-            );
-        })
-        .map((entry) => path.join(searchDirectory, entry.name))
-        .toSorted();
+        }
+    });
 
     if (configPaths.length > 1) {
         throw new MultipleConfigFilesError(configPaths);
@@ -122,7 +120,7 @@ export async function findConfigFilesUpward({
     startDirectory,
     stopDirectory,
     baseName,
-}: Readonly<FindConfigFilesUpwardParams>): Promise<string[]> {
+}: Readonly<FindConfigFilesUpwardParams>) {
     const {path} = await importNodeBuiltIns();
     const directories = listDirectoriesUpward({
         directory: path.resolve(startDirectory),

@@ -85,7 +85,7 @@ export const fileTypeExtensions: Readonly<Record<ConfigFileType, ReadonlyArray<s
  *
  * @category Internal
  */
-export function deduceFileType(path: string): ConfigFileType | undefined {
+export function deduceFileType(path: string) {
     const extension = extractExtension(path).extension;
 
     return getObjectTypedEntries(fileTypeExtensions).find(

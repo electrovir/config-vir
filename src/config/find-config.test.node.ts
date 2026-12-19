@@ -1,6 +1,6 @@
 import {assert} from '@augment-vir/assert';
 import {describe, it} from '@augment-vir/test';
-import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {MultipleConfigFilesError} from '../errors/multiple-config-files.error.js';
@@ -69,6 +69,28 @@ describe(findConfigFile.name, () => {
                         directory: rootDirectory,
                         baseName: 'settings',
                     }),
+                );
+            },
+        );
+    });
+    it('ignores a symlink to a directory alongside a config', async () => {
+        await withTempFiles(
+            [
+                'settings.json',
+                'other/file.json',
+            ],
+            async (directory) => {
+                await symlink(
+                    join(directory, 'other'),
+                    join(directory, 'settings.yaml'),
+                    'junction',
+                );
+                assert.strictEquals(
+                    await findConfigFile({
+                        directory,
+                        baseName: 'settings',
+                    }),
+                    join(directory, 'settings.json'),
                 );
             },
         );
