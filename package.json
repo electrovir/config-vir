@@ -47,7 +47,6 @@
         "@augment-vir/common": "^32.8.1",
         "object-shape-tester": "^6.15.3",
         "smol-toml": "^1.9.1",
-        "url-vir": "^2.2.2",
         "yaml": "^2.9.1"
     },
     "devDependencies": {

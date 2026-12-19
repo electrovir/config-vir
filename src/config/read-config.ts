@@ -1,24 +1,11 @@
 import {
     isRuntimeEnv,
     RuntimeEnv,
-    wrapInTry,
     type PartialWithUndefined,
     type RequireExactlyOne,
 } from '@augment-vir/common';
-import {parseUrl} from 'url-vir';
 import {FailedToLoadConfigError} from '../errors/failed-to-load-config.error.js';
 import {importNodeBuiltIns} from '../util/node-built-ins.js';
-
-/** Only these protocols are treated as URLs to fetch the config from. */
-const fetchUrlProtocols = [
-    'http',
-    'https',
-];
-
-/** These protocols are treated as file paths to load the config from. */
-const readFileUrlProtocols = [
-    'file',
-];
 
 /**
  * Determine what type of read should be used to load this config path.
@@ -30,33 +17,27 @@ export function determineReadSource(configPath: string): RequireExactlyOne<{
     readFilePath: string;
     readFileUrl: URL;
 }> {
-    const parsedConfigUrl = wrapInTry(() => parseUrl(configPath), {
-        fallbackValue: undefined,
-    });
-
-    const configUrlInstance = wrapInTry(() => new URL(configPath), {
-        fallbackValue: undefined,
-    });
-
     /** In browsers, we can never read from the file system, so always try to fetch. */
     if (isRuntimeEnv(RuntimeEnv.Web)) {
         return {
             fetch: configPath,
         };
-    } else if (parsedConfigUrl) {
-        if (fetchUrlProtocols.includes(parsedConfigUrl.protocol)) {
-            return {
-                fetch: parsedConfigUrl.href,
-            };
-        } else if (readFileUrlProtocols.includes(parsedConfigUrl.protocol) && configUrlInstance) {
-            return {
-                readFileUrl: configUrlInstance,
-            };
-        }
     }
-    return {
-        readFilePath: configPath,
-    };
+
+    const url = URL.parse(configPath);
+    if (url?.protocol === 'http:' || url?.protocol === 'https:') {
+        return {
+            fetch: url.href,
+        };
+    } else if (url?.protocol === 'file:') {
+        return {
+            readFileUrl: url,
+        };
+    } else {
+        return {
+            readFilePath: configPath,
+        };
+    }
 }
 
 /**
@@ -73,7 +54,7 @@ export async function loadRawConfigContents(
               fetchOverride: typeof globalThis.fetch;
           }>
         | undefined,
-): Promise<string> {
+) {
     try {
         const readSource = determineReadSource(configPath);
 

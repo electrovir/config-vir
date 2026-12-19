@@ -13,6 +13,13 @@ describe(determineReadSource.name, () => {
             },
         },
         {
+            it: 'recognizes uppercase HTTP protocols',
+            input: 'HTTP://example.com/config.json',
+            expect: {
+                fetch: 'http://example.com/config.json',
+            },
+        },
+        {
             it: 'identifies HTTPS URLs as fetch sources',
             input: 'https://example.com/config.json',
             expect: {
