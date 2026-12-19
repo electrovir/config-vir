@@ -268,7 +268,7 @@ async function importTypescriptConfigModule(moduleImportPath: string): Promise<C
         throw new Error('Cannot execute TS configs in a browser.');
     }
 
-    typescriptImporter.importer ??= registerTypescriptImporter();
+    typescriptImporter.importer ||= registerTypescriptImporter();
     return await (
         await typescriptImporter.importer
     )(moduleImportPath, import.meta.url);
