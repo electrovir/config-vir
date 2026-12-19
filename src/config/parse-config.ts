@@ -1,5 +1,6 @@
-import {assertWrap} from '@augment-vir/assert';
+import {assertWrap, check} from '@augment-vir/assert';
 import {
+    extractExtension,
     isRuntimeEnv,
     parseWithJson5,
     RuntimeEnv,
@@ -8,6 +9,7 @@ import {
     type RequireExactlyOne,
     type UnknownObject,
 } from '@augment-vir/common';
+import {checkValidShape, defineShape, exactShape, unknownShape} from 'object-shape-tester';
 import {parse as parseTomlContents, type TomlTable} from 'smol-toml';
 import {type ScopedImport} from 'tsx/esm/api';
 import {parse as parseYaml} from 'yaml';
@@ -15,6 +17,12 @@ import {FailedToParseConfigError} from '../errors/failed-to-parse-config.error.j
 import {importNodeBuiltIns} from '../util/node-built-ins.js';
 import {ConfigFileType, deduceFileType, type ConfigParseOptions} from './file-type.js';
 import {determineReadSource, loadRawConfigContents} from './read-config.js';
+
+/** What a compiler emits for a module with a default export when it targets CommonJS. */
+const compiledEsModuleShape = defineShape({
+    __esModule: exactShape(true),
+    default: unknownShape(),
+});
 
 const parseToml: (...args: Parameters<typeof parseTomlContents>) => TomlTable = parseTomlContents;
 
@@ -105,10 +113,14 @@ async function loadExecutableConfigModule({
         fetchOverride: typeof globalThis.fetch;
     }>
 >) {
-    const nodeConfigFile = await resolveNodeConfigFile(configPath);
+    const readSource = determineReadSource(configPath);
+    if (!isRuntimeEnv(RuntimeEnv.Web) && readSource.fetch) {
+        throw new Error(`Cannot execute remote JS or TS configs in Node.js: '${configPath}'.`);
+    }
     const contents = await loadRawConfigContents(configPath, {
         fetchOverride,
     });
+    const nodeConfigFile = readSource.fetch ? undefined : await resolveNodeConfigFile(readSource);
     const contentsHash = Array.from(
         new Uint8Array(
             await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(contents)),
@@ -116,7 +128,12 @@ async function loadExecutableConfigModule({
     )
         .map((byte) => byte.toString(16).padStart(2, '0'))
         .join('');
-    const moduleUrl = nodeConfigFile?.fileUrl || new URL(configPath, import.meta.url);
+    const moduleUrl =
+        nodeConfigFile?.fileUrl ||
+        new URL(
+            configPath,
+            check.isDefined(globalThis.document) ? document.baseURI : globalThis.location.href,
+        );
 
     /** The ES module cache is keyed by URL, so a new query makes a changed file load again. */
     moduleUrl.searchParams.set('config-vir-reload', contentsHash);
@@ -144,37 +161,69 @@ async function loadExecutableConfigModule({
         cachedNodeConfigModuleHashes.set(loadedConfigModule, contentsHash);
     }
 
-    return module.default || module;
+    const exported = 'default' in module ? module.default : module;
+
+    /**
+     * A config written with `export default` but compiled to CommonJS arrives as that compiled
+     * module, its own default export one level further in.
+     */
+    return checkValidShape(exported, compiledEsModuleShape) ? exported.default : exported;
 }
 
-/** Locates a config file on disk. Returns `undefined` in browsers, which have no file system. */
-async function resolveNodeConfigFile(configPath: string) {
-    if (isRuntimeEnv(RuntimeEnv.Web)) {
-        return undefined;
-    }
-
-    const readSource = determineReadSource(configPath);
-
-    if (readSource.fetch) {
-        throw new Error(`Cannot execute remote JS or TS configs in Node.js: '${configPath}'.`);
-    }
-
+async function resolveNodeConfigFile({
+    readFilePath,
+    readFileUrl,
+}: Readonly<ReturnType<typeof determineReadSource>>) {
     const {module, path, url} = await importNodeBuiltIns();
     const configFilePath = path.resolve(
-        readSource.readFilePath || url.fileURLToPath(assertWrap.isDefined(readSource.readFileUrl)),
+        readFilePath || url.fileURLToPath(assertWrap.isDefined(readFileUrl)),
     );
     const configRequire = module.createRequire(import.meta.url);
+    const resolvedConfigPath = configRequire.resolve(configFilePath);
 
     return {
-        fileUrl: url.pathToFileURL(configFilePath),
+        fileUrl: url.pathToFileURL(resolvedConfigPath),
         configRequire,
-        resolvedConfigPath: configRequire.resolve(configFilePath),
+        resolvedConfigPath,
     };
 }
 
 async function importJavascriptConfigModule(moduleImportPath: string): Promise<ConfigModule> {
+    if (!isRuntimeEnv(RuntimeEnv.Web)) {
+        const {extension} = extractExtension(moduleImportPath);
+        if (extension === '.jsx') {
+            return await importTypescriptConfigModule(moduleImportPath);
+        }
+        if (extension === '.es6') {
+            const {module} = await importNodeBuiltIns();
+            if (!check.isFunction(module.registerHooks)) {
+                return await import(moduleImportPath);
+            }
+            /** Node has no built-in module format for .es6 files. */
+            const hooks = module.registerHooks({
+                load(url, context, nextLoad) {
+                    return nextLoad(
+                        url,
+                        url === moduleImportPath
+                            ? {
+                                  ...context,
+                                  format: 'module',
+                              }
+                            : context,
+                    );
+                },
+            });
+            try {
+                return await import(moduleImportPath);
+            } finally {
+                hooks.deregister();
+            }
+        }
+    }
     return await import(moduleImportPath);
 }
+
+const typescriptNamespace = 'config-vir';
 
 const typescriptImporter: {
     importer: Promise<ScopedImport> | undefined;
@@ -187,18 +236,31 @@ const typescriptImporter: {
  * removes them, so every later `require.resolve` in the process runs through one more layer per
  * config loaded until the stack overflows. One namespaced registration is shared instead.
  */
-function getTypescriptImporter() {
-    typescriptImporter.importer ??= import(
+async function registerTypescriptImporter() {
+    const esmApi: typeof import('tsx/esm/api') = await import(
         [
             'tsx',
             '/esm/api',
         ].join('')
-    ).then(({register}: typeof import('tsx/esm/api')) => {
-        return register({
-            namespace: 'config-vir',
-        }).import;
+    );
+    const cjsApi: typeof import('tsx/cjs/api') = await import(
+        [
+            'tsx',
+            '/cjs/api',
+        ].join('')
+    );
+
+    /**
+     * Node.js treats a `.ts` file with no `"type": "module"` package.json above it as CommonJS and
+     * loads it through `require`, which the ESM registration alone does not hook: the import then
+     * fails with "Cannot find module".
+     */
+    cjsApi.register({
+        namespace: typescriptNamespace,
     });
-    return typescriptImporter.importer;
+    return esmApi.register({
+        namespace: typescriptNamespace,
+    }).import;
 }
 
 async function importTypescriptConfigModule(moduleImportPath: string): Promise<ConfigModule> {
@@ -206,8 +268,9 @@ async function importTypescriptConfigModule(moduleImportPath: string): Promise<C
         throw new Error('Cannot execute TS configs in a browser.');
     }
 
+    typescriptImporter.importer ??= registerTypescriptImporter();
     return await (
-        await getTypescriptImporter()
+        await typescriptImporter.importer
     )(moduleImportPath, import.meta.url);
 }
 
