@@ -31,8 +31,6 @@ const compiledEsModuleShape = defineShape({
  */
 const parseToml: (...args: Parameters<typeof parseTomlContents>) => TomlTable = parseTomlContents;
 
-const cachedNodeConfigModuleHashes = new WeakMap<object, string>();
-
 /**
  * A JS or TS config file's imported module.
  *
@@ -54,16 +52,22 @@ export type ParseConfigParams = {
 } & PartialWithUndefined<{
     /**
      * By default, this is inferred from the config path. By setting this, you force the file to be
-     * parsed with the given file type.
+     * parsed with the given file type. JS and TS configs still need an extension that Node.js can
+     * import.
      */
     fileType: ConfigFileType;
     parseOptions: PartialWithUndefined<ConfigParseOptions>;
-    /** Optional fetch override when loading a config via URL. */
+    /**
+     * Optional fetch override when loading a config via URL. It does not change which code runs for
+     * a JS config: the browser's `import()` requests the config URL itself.
+     */
     fetchOverride: typeof globalThis.fetch;
 }>;
 
 /**
- * Same as `loadConfig` but without validating the parsed contents against a shape.
+ * Same as `loadConfig` but without validating the parsed contents against a shape. A JS or TS
+ * config is only executed once per process (or browser page), so later calls don't see changes to
+ * its file.
  *
  * @category Internal
  * @throws FailedToLoadConfigError if the file's raw contents failed to load.
@@ -148,50 +152,20 @@ async function loadExecutableConfigModule({
     if (!isRuntimeEnv(RuntimeEnv.Web) && readSource.fetch) {
         throw new Error(`Cannot execute remote JS or TS configs in Node.js: '${configPath}'.`);
     }
-    const contents = await loadRawConfigContents(configPath, {
+    /** Makes an unreadable config throw `FailedToLoadConfigError` instead of an import error. */
+    await loadRawConfigContents(configPath, {
         fetchOverride,
     });
-    const nodeConfigFile = readSource.fetch ? undefined : await resolveNodeConfigFile(readSource);
-    const contentsHash = Array.from(
-        new Uint8Array(
-            await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(contents)),
-        ),
-    )
-        .map((byte) => byte.toString(16).padStart(2, '0'))
-        .join('');
-    const moduleUrl =
-        nodeConfigFile?.fileUrl ||
-        new URL(
-            configPath,
-            check.isDefined(globalThis.document) ? document.baseURI : globalThis.location.href,
-        );
-
-    /** The ES module cache is keyed by URL, so a new query makes a changed file load again. */
-    moduleUrl.searchParams.set('config-vir-reload', contentsHash);
-
-    const cachedConfigModule =
-        nodeConfigFile?.configRequire.cache[nodeConfigFile.resolvedConfigPath];
-
-    /**
-     * CommonJS configs land in `require.cache`, keyed by file path and blind to the query above, so
-     * a changed one must be evicted to load again.
-     */
-    if (
-        nodeConfigFile &&
-        cachedConfigModule &&
-        cachedNodeConfigModuleHashes.get(cachedConfigModule) !== contentsHash
-    ) {
-        delete nodeConfigFile.configRequire.cache[nodeConfigFile.resolvedConfigPath];
-    }
-
-    const module = await importModule(moduleUrl.href);
-    const loadedConfigModule =
-        nodeConfigFile?.configRequire.cache[nodeConfigFile.resolvedConfigPath];
-
-    if (loadedConfigModule) {
-        cachedNodeConfigModuleHashes.set(loadedConfigModule, contentsHash);
-    }
-
+    const module = await importModule(
+        readSource.fetch
+            ? new URL(
+                  configPath,
+                  check.isDefined(globalThis.document)
+                      ? document.baseURI
+                      : globalThis.location.href,
+              ).href
+            : await createNodeModuleUrl(readSource),
+    );
     const exported = 'default' in module ? module.default : module;
 
     /**
@@ -201,22 +175,15 @@ async function loadExecutableConfigModule({
     return checkValidShape(exported, compiledEsModuleShape) ? exported.default : exported;
 }
 
-async function resolveNodeConfigFile({
+async function createNodeModuleUrl({
     readFilePath,
     readFileUrl,
 }: Readonly<ReturnType<typeof determineReadSource>>) {
-    const {module, path, url} = await importNodeBuiltIns();
-    const configFilePath = path.resolve(
-        readFilePath || url.fileURLToPath(assertWrap.isDefined(readFileUrl)),
-    );
-    const configRequire = module.createRequire(import.meta.url);
-    const resolvedConfigPath = configRequire.resolve(configFilePath);
-
-    return {
-        fileUrl: url.pathToFileURL(resolvedConfigPath),
-        configRequire,
-        resolvedConfigPath,
-    };
+    const {fs, url} = await importNodeBuiltIns();
+    /** Node.js resolves symlinks before calling the .es6 load hook, which compares URLs. */
+    return url.pathToFileURL(
+        await fs.realpath(readFilePath || url.fileURLToPath(assertWrap.isDefined(readFileUrl))),
+    ).href;
 }
 
 async function importJavascriptConfigModule(moduleImportPath: string): Promise<ConfigModule> {

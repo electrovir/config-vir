@@ -5,10 +5,12 @@ Load and validate configuration files from local paths or URLs in Node.js or a b
 -   JSON
 -   YAML
 -   TOML
--   JavaScript: Executed as an ES module. Because this executes real code, **only use trusted config files.**
+-   JavaScript: Executed as an ES or CommonJS module, as Node.js treats the file (browsers only load ES modules). Because this executes real code, **only use trusted config files.**
 -   TypeScript: Executed through `tsx` in Node.js and rejected in browsers. Because this executes real code, **only use trusted config files.**
 
 Local filesystem paths work in Node.js, and URLs are fetched with `fetch`, including in browsers. JavaScript and TypeScript configs must be local files in Node.js. Node.js loads `.jsx` through `tsx`. Loading `.es6` files requires a Node.js version with `module.registerHooks` or a custom loader.
+
+JavaScript and TypeScript configs are only executed once per process, or once per page in browsers. To see changes to one, load it in a new process or worker thread, or reload the page.
 
 Reference docs: https://electrovir.github.io/config-vir
 

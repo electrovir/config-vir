@@ -15,6 +15,9 @@ export type LoadConfigParams<ConfigShape extends Shape> = ParseConfigParams & {
  * Load a config file and validate it against `configShape`. The file type is inferred from the
  * path's extension unless `fileType` is set.
  *
+ * A JS or TS config is only executed once per process (or browser page), so later calls don't see
+ * changes to its file.
+ *
  * @category Main
  * @throws FailedToLoadConfigError if the file's raw contents failed to load.
  * @throws FailedToParseConfigError if a JSON, YAML, or TOML file failed to parse.

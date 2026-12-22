@@ -2,7 +2,7 @@ import {assert} from '@augment-vir/assert';
 import {type PartialWithUndefined} from '@augment-vir/common';
 import {describe, it} from '@augment-vir/test';
 import {mkdtemp, rm, writeFile} from 'node:fs/promises';
-import Module, {createRequire} from 'node:module';
+import Module from 'node:module';
 import {tmpdir} from 'node:os';
 import {join, relative} from 'node:path';
 import {ShapeMismatchError, defineShape} from 'object-shape-tester';
@@ -19,21 +19,19 @@ const typescriptConfigShape = defineShape({
     source: '',
 });
 
-function createTypescriptConfigContents(source: string) {
-    return `const configSource: string = '${source}';
+const typescriptConfigContents = `const configSource: string = 'temp';
 
 export default {source: configSource};`;
-}
 
-async function testUpdatedConfig({
-    createContents,
+async function testTempConfig({
+    contents,
     fileExtension,
     isModule = false,
     useRelativePath = false,
 }: Readonly<
     {
         fileExtension: string;
-        createContents: (source: string) => string;
+        contents: string;
     } & PartialWithUndefined<{
         isModule: boolean;
         useRelativePath: boolean;
@@ -48,25 +46,14 @@ async function testUpdatedConfig({
             await writeFile(join(tempDirPath, 'package.json'), '{"type":"module"}');
         }
 
-        await writeFile(configFilePath, createContents('first'));
+        await writeFile(configFilePath, contents);
         assert.deepEquals(
             await loadConfig({
                 configPath,
                 configShape: sourceShape,
             }),
             {
-                source: 'first',
-            },
-        );
-
-        await writeFile(configFilePath, createContents('second'));
-        assert.deepEquals(
-            await loadConfig({
-                configPath,
-                configShape: sourceShape,
-            }),
-            {
-                source: 'second',
+                source: 'temp',
             },
         );
     } finally {
@@ -163,28 +150,26 @@ describe(loadConfig.name, () => {
         'jsx',
         'es6',
     ].forEach((fileExtension) => {
-        it(`reloads a changed .${fileExtension} config file`, async () => {
-            await testUpdatedConfig({
+        it(`loads a .${fileExtension} config file`, async () => {
+            await testTempConfig({
                 fileExtension,
-                createContents(source) {
-                    return `export default {source: '${source}'};`;
-                },
+                contents: "export default {source: 'temp'};",
             });
         });
     });
 
-    it('reloads a changed local TypeScript config file', async () => {
-        await testUpdatedConfig({
+    it('loads a local TypeScript config file', async () => {
+        await testTempConfig({
             fileExtension: 'ts',
-            createContents: createTypescriptConfigContents,
+            contents: typescriptConfigContents,
             isModule: true,
         });
     });
 
-    it('reloads a changed local TypeScript config file with no package.json beside it', async () => {
-        await testUpdatedConfig({
+    it('loads a local TypeScript config file with no package.json beside it', async () => {
+        await testTempConfig({
             fileExtension: 'ts',
-            createContents: createTypescriptConfigContents,
+            contents: typescriptConfigContents,
         });
     });
 
@@ -200,10 +185,10 @@ describe(loadConfig.name, () => {
         assert.strictEquals(Reflect.get(Module, '_resolveFilename'), resolveFilename);
     });
 
-    it('reloads a changed relative local TypeScript config file', async () => {
-        await testUpdatedConfig({
+    it('loads a relative local TypeScript config file', async () => {
+        await testTempConfig({
             fileExtension: 'ts',
-            createContents: createTypescriptConfigContents,
+            contents: typescriptConfigContents,
             isModule: true,
             useRelativePath: true,
         });
@@ -213,67 +198,12 @@ describe(loadConfig.name, () => {
         'cjs',
         'cts',
     ].forEach((fileExtension) => {
-        it(`reloads a changed CommonJS .${fileExtension} config file`, async () => {
-            await testUpdatedConfig({
+        it(`loads a CommonJS .${fileExtension} config file`, async () => {
+            await testTempConfig({
                 fileExtension,
-                createContents(source) {
-                    return `module.exports = {source: '${source}'};`;
-                },
+                contents: "module.exports = {source: 'temp'};",
             });
         });
-    });
-
-    it('keeps an unchanged local CommonJS config file cached', async () => {
-        const tempDirPath = await mkdtemp(join(tmpdir(), 'config-vir-'));
-        const configFilePath = join(tempDirPath, 'config.cjs');
-        const evaluationCountSymbol = Symbol.for('config-vir-unchanged-config-test');
-
-        try {
-            Reflect.deleteProperty(globalThis, evaluationCountSymbol);
-            await writeFile(
-                configFilePath,
-                `const evaluationCountSymbol = Symbol.for('${Symbol.keyFor(evaluationCountSymbol)}');
-globalThis[evaluationCountSymbol] = (globalThis[evaluationCountSymbol] || 0) + 1;
-module.exports = {evaluationCount: globalThis[evaluationCountSymbol]};`,
-            );
-
-            const configShape = defineShape({
-                evaluationCount: 0,
-            });
-            const firstConfig = await loadConfig({
-                configPath: configFilePath,
-                configShape,
-            });
-            const secondConfig = await loadConfig({
-                configPath: configFilePath,
-                configShape,
-            });
-
-            assert.deepEquals(
-                [
-                    firstConfig,
-                    secondConfig,
-                    createRequire(import.meta.url)(configFilePath),
-                ],
-                [
-                    {
-                        evaluationCount: 1,
-                    },
-                    {
-                        evaluationCount: 1,
-                    },
-                    {
-                        evaluationCount: 1,
-                    },
-                ],
-            );
-        } finally {
-            Reflect.deleteProperty(globalThis, evaluationCountSymbol);
-            await rm(tempDirPath, {
-                force: true,
-                recursive: true,
-            });
-        }
     });
 
     it('rejects a local config file that does not match its shape', async () => {
