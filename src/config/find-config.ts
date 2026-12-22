@@ -1,8 +1,8 @@
 import {check} from '@augment-vir/assert';
-import {awaitedFilter, extractExtension} from '@augment-vir/common';
+import {awaitedFilter, getObjectTypedValues} from '@augment-vir/common';
 import {MultipleConfigFilesError} from '../errors/multiple-config-files.error.js';
 import {importNodeBuiltIns} from '../util/node-built-ins.js';
-import {deduceFileType} from './file-type.js';
+import {fileTypeExtensions} from './file-type.js';
 
 /**
  * Params for {@link findConfigFile}.
@@ -42,9 +42,11 @@ export async function findConfigFile({directory, baseName}: Readonly<FindConfigF
     });
 
     const candidates = entries
-        .filter(
-            (name) => extractExtension(name).basename === fileBaseName && !!deduceFileType(name),
-        )
+        .filter((name) => {
+            return getObjectTypedValues(fileTypeExtensions)
+                .flat()
+                .some((extension) => name === `${fileBaseName}${extension}`);
+        })
         .map((name) => path.join(searchDirectory, name))
         .toSorted();
     const configPaths = await awaitedFilter(candidates, async (candidate) => {

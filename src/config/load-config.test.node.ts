@@ -25,6 +25,7 @@ export default {source: configSource};`;
 
 async function testTempConfig({
     contents,
+    directoryPrefix = 'config-vir-',
     fileExtension,
     isModule = false,
     useRelativePath = false,
@@ -33,11 +34,12 @@ async function testTempConfig({
         fileExtension: string;
         contents: string;
     } & PartialWithUndefined<{
+        directoryPrefix: string;
         isModule: boolean;
         useRelativePath: boolean;
     }>
 >) {
-    const tempDirPath = await mkdtemp(join(tmpdir(), 'config-vir-'));
+    const tempDirPath = await mkdtemp(join(tmpdir(), directoryPrefix));
     const configFilePath = join(tempDirPath, `config.${fileExtension}`);
     const configPath = useRelativePath ? relative(process.cwd(), configFilePath) : configFilePath;
 
@@ -183,6 +185,24 @@ describe(loadConfig.name, () => {
         await loadConfig(params);
 
         assert.strictEquals(Reflect.get(Module, '_resolveFilename'), resolveFilename);
+    });
+
+    [
+        {
+            fileExtension: 'json',
+            contents: '{"source": "temp"}',
+        },
+        {
+            fileExtension: 'mjs',
+            contents: "export default {source: 'temp'};",
+        },
+    ].forEach((config) => {
+        it(`loads a .${config.fileExtension} config file in a folder with # in its name`, async () => {
+            await testTempConfig({
+                ...config,
+                directoryPrefix: 'config-vir#',
+            });
+        });
     });
 
     it('loads a relative local TypeScript config file', async () => {

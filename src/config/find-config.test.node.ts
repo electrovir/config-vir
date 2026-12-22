@@ -179,6 +179,32 @@ describe(findConfigFilesUpward.name, () => {
             },
         );
     });
+    it('treats # as part of the file name', async () => {
+        await withTempFiles(
+            [
+                'settings.json#backup',
+                'my#settings.json',
+            ],
+            async (rootDirectory) => {
+                assert.deepEquals(
+                    [
+                        await findConfigFile({
+                            directory: rootDirectory,
+                            baseName: 'settings',
+                        }),
+                        await findConfigFile({
+                            directory: rootDirectory,
+                            baseName: 'my#settings',
+                        }),
+                    ],
+                    [
+                        undefined,
+                        join(rootDirectory, 'my#settings.json'),
+                    ],
+                );
+            },
+        );
+    });
     it('searches up to the root when the stop directory is not an ancestor', async () => {
         await withTempFiles(
             [

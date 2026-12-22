@@ -6,6 +6,7 @@ import {
     type SchemaOptions,
     type ToJSOptions,
 } from 'yaml';
+import {determineReadSource} from './read-config.js';
 
 /**
  * Parser options for each config file type.
@@ -86,7 +87,9 @@ export const fileTypeExtensions: Readonly<Record<ConfigFileType, ReadonlyArray<s
  * @category Internal
  */
 export function deduceFileType(path: string) {
-    const extension = extractExtension(path).extension;
+    const {readFilePath} = determineReadSource(path);
+    /** `extractExtension` cuts paths off at `#` and `?`, which local file paths can contain. */
+    const {extension} = extractExtension(readFilePath?.replaceAll(/[#?]/g, '_') || path);
 
     return getObjectTypedEntries(fileTypeExtensions).find(
         ([

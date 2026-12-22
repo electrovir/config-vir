@@ -79,8 +79,8 @@ describe(deduceFileType.name, () => {
             expect: ConfigFileType.Json,
         },
         {
-            it: 'deduces extensions from paths with query strings',
-            input: '/configs/config.yaml?version=1',
+            it: 'deduces extensions from URLs with query strings',
+            input: 'https://example.com/configs/config.yaml?version=1',
             expect: ConfigFileType.Yaml,
         },
         {
