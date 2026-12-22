@@ -179,4 +179,23 @@ describe(findConfigFilesUpward.name, () => {
             },
         );
     });
+    it('searches up to the root when the stop directory is not an ancestor', async () => {
+        await withTempFiles(
+            [
+                'config-vir-sibling/settings.json',
+            ],
+            async (rootDirectory) => {
+                assert.deepEquals(
+                    await findConfigFilesUpward({
+                        startDirectory: join(rootDirectory, 'repo'),
+                        stopDirectory: join(rootDirectory, 'sibling'),
+                        baseName: 'config-vir-sibling/settings',
+                    }),
+                    [
+                        join(rootDirectory, 'config-vir-sibling', 'settings.json'),
+                    ],
+                );
+            },
+        );
+    });
 });
