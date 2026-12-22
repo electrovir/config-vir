@@ -213,8 +213,8 @@ describe(findConfigFilesUpward.name, () => {
             async (rootDirectory) => {
                 assert.deepEquals(
                     await findConfigFilesUpward({
-                        startDirectory: join(rootDirectory, 'repo'),
-                        stopDirectory: join(rootDirectory, 'sibling'),
+                        startDirectory: join(rootDirectory, 'nested', 'repo'),
+                        stopDirectory: join(rootDirectory, 'nested', 'sibling'),
                         baseName: 'config-vir-sibling/settings',
                     }),
                     [
