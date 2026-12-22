@@ -4,15 +4,16 @@ import {
     isRuntimeEnv,
     parseWithJson5,
     RuntimeEnv,
+    safeSplit,
     type MaybePromise,
     type PartialWithUndefined,
     type RequireExactlyOne,
     type UnknownObject,
 } from '@augment-vir/common';
 import {checkValidShape, defineShape, exactShape, unknownShape} from 'object-shape-tester';
-import {parse as parseTomlContents, type TomlTable} from 'smol-toml';
+import {parse as parseTomlContents, TomlError, type TomlTable} from 'smol-toml';
 import {type ScopedImport} from 'tsx/esm/api';
-import {parse as parseYaml} from 'yaml';
+import {parse as parseYaml, YAMLError} from 'yaml';
 import {FailedToParseConfigError} from '../errors/failed-to-parse-config.error.js';
 import {importNodeBuiltIns} from '../util/node-built-ins.js';
 import {ConfigFileType, deduceFileType, type ConfigParseOptions} from './file-type.js';
@@ -24,6 +25,10 @@ const compiledEsModuleShape = defineShape({
     default: unknownShape(),
 });
 
+/**
+ * Smol-toml's overloads only include bigint in the result when `integersAsBigInt` is typed as
+ * `true` or `'asNeeded'`, which `TomlParseOptions` isn't.
+ */
 const parseToml: (...args: Parameters<typeof parseTomlContents>) => TomlTable = parseTomlContents;
 
 const cachedNodeConfigModuleHashes = new WeakMap<object, string>();
@@ -97,7 +102,33 @@ export async function parseConfigContents({
             parseOptions,
         });
     } catch (error) {
-        throw new FailedToParseConfigError(loadPath, error);
+        throw new FailedToParseConfigError(loadPath, removeConfigContents(error));
+    }
+}
+
+/**
+ * The yaml and smol-toml packages quote the config in their errors, which would put any secrets in
+ * it into logs.
+ */
+function removeConfigContents(error: unknown) {
+    if (error instanceof YAMLError) {
+        const position = error.linePos?.[0];
+        const location = position ? ` at line ${position.line}, column ${position.col}` : '';
+        return new Error(`Invalid YAML: ${error.code}${location}.`);
+    } else if (error instanceof ReferenceError) {
+        /** The yaml package throws this for an alias with no anchor. */
+        return new Error('Invalid YAML alias.');
+    } else if (error instanceof TomlError) {
+        return new Error(
+            `${
+                safeSplit({
+                    value: error.message,
+                    splitter: '\n',
+                })[0]
+            } at line ${error.line}, column ${error.column}.`,
+        );
+    } else {
+        return error;
     }
 }
 
@@ -304,7 +335,11 @@ export const configFileParsers = {
     [ConfigFileType.Yaml]: {
         /** Parse YAML contents. */
         parseRawContents(this: void, {rawContents, parseOptions}): unknown {
-            return parseYaml(rawContents, parseOptions?.yaml);
+            return parseYaml(rawContents, {
+                /** Warnings quote the config's contents. */
+                logLevel: 'error',
+                ...parseOptions?.yaml,
+            });
         },
     },
 } as const satisfies Record<

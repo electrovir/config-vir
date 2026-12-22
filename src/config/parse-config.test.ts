@@ -114,6 +114,39 @@ describe(parseConfigContents.name, () => {
         );
     });
 
+    [
+        {
+            fileType: ConfigFileType.Yaml,
+            contents: 'token: "hidden-value',
+        },
+        {
+            fileType: ConfigFileType.Yaml,
+            contents: 'token: *hidden-value',
+        },
+        {
+            fileType: ConfigFileType.Toml,
+            contents: 'token = hidden-value',
+        },
+    ].forEach(({fileType, contents}) => {
+        it(`leaves the config out of the error for ${contents}`, async () => {
+            const error = await parseConfigContents({
+                configPath: 'https://example.com/config',
+                fileType,
+                fetchOverride: createFetchOverride(contents),
+            }).catch((caught: unknown) => caught);
+
+            assert.instanceOf(error, FailedToParseConfigError);
+            assert.isFalse(
+                [
+                    error.message,
+                    String(error.cause),
+                ]
+                    .join('')
+                    .includes('hidden-value'),
+            );
+        });
+    });
+
     it('rejects remote TS configs', async () => {
         await assert.throws(
             parseConfigContents({
