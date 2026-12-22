@@ -7,7 +7,6 @@ import {
     safeSplit,
     type MaybePromise,
     type PartialWithUndefined,
-    type RequireExactlyOne,
     type UnknownObject,
 } from '@augment-vir/common';
 import {checkValidShape, defineShape, exactShape, unknownShape} from 'object-shape-tester';
@@ -106,33 +105,7 @@ export async function parseConfigContents({
             parseOptions,
         });
     } catch (error) {
-        throw new FailedToParseConfigError(loadPath, removeConfigContents(error));
-    }
-}
-
-/**
- * The yaml and smol-toml packages quote the config in their errors, which would put any secrets in
- * it into logs.
- */
-function removeConfigContents(error: unknown) {
-    if (error instanceof YAMLError) {
-        const position = error.linePos?.[0];
-        const location = position ? ` at line ${position.line}, column ${position.col}` : '';
-        return new Error(`Invalid YAML: ${error.code}${location}.`);
-    } else if (error instanceof ReferenceError) {
-        /** The yaml package throws this for an alias with no anchor. */
-        return new Error('Invalid YAML alias.');
-    } else if (error instanceof TomlError) {
-        return new Error(
-            `${
-                safeSplit({
-                    value: error.message,
-                    splitter: '\n',
-                })[0]
-            } at line ${error.line}, column ${error.column}.`,
-        );
-    } else {
-        return error;
+        throw new FailedToParseConfigError(loadPath, configFileParser.removeConfigContents(error));
     }
 }
 
@@ -292,11 +265,32 @@ export const configFileParsers = {
         parseRawContents(this: void, {rawContents}): unknown {
             return parseWithJson5(rawContents);
         },
+        /** Replaces JSON5 errors that quote the config. */
+        removeConfigContents(this: void, error) {
+            return error instanceof SyntaxError
+                ? new Error(
+                      error.message.replace(/invalid character '.*' at/s, 'invalid character at'),
+                  )
+                : error;
+        },
     },
     [ConfigFileType.Toml]: {
         /** Parse TOML contents. */
         parseRawContents(this: void, {rawContents, parseOptions}) {
             return parseToml(rawContents, parseOptions?.toml);
+        },
+        /** Replaces TOML errors that quote the config. */
+        removeConfigContents(this: void, error) {
+            return error instanceof TomlError
+                ? new Error(
+                      `${
+                          safeSplit({
+                              value: error.message,
+                              splitter: '\n',
+                          })[0]
+                      } at line ${error.line}, column ${error.column}.`,
+                  )
+                : error;
         },
     },
     [ConfigFileType.Yaml]: {
@@ -308,20 +302,42 @@ export const configFileParsers = {
                 ...parseOptions?.yaml,
             });
         },
+        /** Replaces YAML errors that quote the config. */
+        removeConfigContents(this: void, error) {
+            if (error instanceof YAMLError) {
+                const position = error.linePos?.[0];
+                const location = position
+                    ? ` at line ${position.line}, column ${position.col}`
+                    : '';
+                return new Error(`Invalid YAML: ${error.code}${location}.`);
+            } else if (error instanceof ReferenceError) {
+                /** The yaml package throws this for aliases with no anchor and for too many aliases. */
+                return new Error('Unresolved or excessive YAML aliases.');
+            } else {
+                return error;
+            }
+        },
     },
 } as const satisfies Record<
     ConfigFileType,
-    RequireExactlyOne<{
-        importModule: (moduleImportPath: string) => Promise<ConfigModule>;
-        parseRawContents: (
-            this: void,
-            params: Readonly<
-                {
-                    rawContents: string;
-                } & PartialWithUndefined<{
-                    parseOptions: PartialWithUndefined<ConfigParseOptions>;
-                }>
-            >,
-        ) => MaybePromise<unknown>;
-    }>
+    | {
+          importModule: (moduleImportPath: string) => Promise<ConfigModule>;
+      }
+    | {
+          parseRawContents: (
+              this: void,
+              params: Readonly<
+                  {
+                      rawContents: string;
+                  } & PartialWithUndefined<{
+                      parseOptions: PartialWithUndefined<ConfigParseOptions>;
+                  }>
+              >,
+          ) => MaybePromise<unknown>;
+          /**
+           * Parsers quote the config in their errors, which would put any secrets in it into logs.
+           * This returns an error without those quotes.
+           */
+          removeConfigContents: (this: void, error: unknown) => unknown;
+      }
 >;

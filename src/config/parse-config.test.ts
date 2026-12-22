@@ -147,6 +147,18 @@ describe(parseConfigContents.name, () => {
         });
     });
 
+    it('leaves the config out of JSON errors', async () => {
+        await assert.throws(
+            parseConfigContents({
+                configPath: 'https://example.com/config.json',
+                fetchOverride: createFetchOverride('{"token": hidden-value}'),
+            }),
+            {
+                matchMessage: 'invalid character at 1:11',
+            },
+        );
+    });
+
     it('rejects remote TS configs', async () => {
         await assert.throws(
             parseConfigContents({
